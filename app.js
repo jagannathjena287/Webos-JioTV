@@ -198,6 +198,13 @@
     recents.unshift(channel.id);
     state.recents = recents.slice(0, 10);
     localStorage.setItem(RECENTS_KEY, JSON.stringify(state.recents));
+    if (state.activeTab === 'home') {
+      const list = $('row-recents-list');
+      const existing = Array.from(list.children).find((card) => card.dataset.channelId === channel.id);
+      list.prepend(existing || createLiveCard(channel));
+      while (list.children.length > state.recents.length) list.lastElementChild.remove();
+      $('row-recents').style.display = 'flex';
+    }
   }
 
   // ==================== TABS & NAVIGATION ====================
@@ -255,6 +262,7 @@
     }
 
     $('hero-until-time').textContent = '';
+    $('hero-progress-fill').style.width = '0%';
     $('hero-start-time').textContent = '';
     $('hero-end-time').textContent = '';
     loadChannelEpg(channel).then((programmes) => {
@@ -262,6 +270,7 @@
       const time = Date.now();
       const current = programmes.find((item) => item.startMs <= time && time < item.endMs);
       if (!current) return;
+      $('hero-progress-fill').style.width = ((time - current.startMs) / (current.endMs - current.startMs) * 100) + '%';
       $('hero-show-title').textContent = current.title;
       $('hero-until-time').textContent = `until ${formatTime(new Date(current.endMs))}`;
       $('hero-start-time').textContent = formatTime(new Date(current.startMs));
@@ -493,15 +502,27 @@
       favChannels.forEach((c) => favsList.append(createLiveCard(c)));
     }
 
-    ['bengali', 'hindi', 'english'].forEach((lang) => {
-      const container = $(`row-${lang}-list`);
-      if (container) {
-        clearElement(container);
-        const lChannels = state.channels.filter((c) => languageKey(c.language) === lang);
-        $(`row-${lang}`).style.display = lChannels.length ? 'flex' : 'none';
-        lChannels.slice(0, 10).forEach((c) => container.append(createLiveCard(c)));
-      }
-    });
+    const rows = $('language-rows');
+    clearElement(rows);
+    const languages = new Map();
+    for (const channel of state.channels) {
+      const key = languageKey(channel.language);
+      if (!languages.has(key)) languages.set(key, []);
+      const channels = languages.get(key);
+      if (channels.length < 10) channels.push(channel);
+    }
+    for (const channels of languages.values()) {
+      const row = document.createElement('section');
+      row.className = 'home-row';
+      const heading = document.createElement('h2');
+      heading.className = 'row-title';
+      heading.textContent = channels[0].language;
+      const strip = document.createElement('div');
+      strip.className = 'channel-strip';
+      channels.forEach((channel) => strip.append(createLiveCard(channel)));
+      row.append(heading, strip);
+      rows.append(row);
+    }
   }
 
   function renderLiveTvColumns(channels) {
@@ -968,7 +989,7 @@
 
   async function sendOtp() {
     const mobile = elements.mobile.value.trim();
-    if (mobile.length !== 10) {
+    if (!/^\d{10}$/.test(mobile)) {
       elements.settingsMessage.textContent = 'Please enter a valid 10-digit mobile number.';
       return;
     }
@@ -1006,7 +1027,7 @@
   async function verifyOtp() {
     const mobile = elements.mobile.value.trim();
     const otp = elements.otp.value.trim();
-    if (!otp) {
+    if (!/^\d{6}$/.test(otp)) {
       elements.settingsMessage.textContent = 'Please enter the 6-digit OTP.';
       return;
     }
@@ -1016,6 +1037,11 @@
 
     // BROWSER MODE SIMULATION:
     if (!isWebOSTV()) {
+      if (otp !== '123456') {
+        elements.settingsMessage.textContent = 'Incorrect demo OTP.';
+        $('verify-otp').disabled = false;
+        return;
+      }
       setTimeout(() => {
         saveAuth({ mobile, authToken: 'demo_token_' + Date.now(), ssoToken: 'demo_sso' });
         state.otpSent = false;
@@ -1111,6 +1137,7 @@
   }
 
   // ==================== EVENT LISTENERS ====================
+  $('settings-cta').addEventListener('click', openSettings);
   $('settings-open').addEventListener('click', openSettings);
   $('settings-close').addEventListener('click', () => elements.dialog.close());
   $('settings-done').addEventListener('click', () => elements.dialog.close());

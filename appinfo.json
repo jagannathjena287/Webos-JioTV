@@ -1,6 +1,6 @@
 {
   "id": "com.codex.jtvwebos",
-  "version": "0.3.19",
+  "version": "0.3.20",
   "vendor": "JTV WebOS Community Client",
   "type": "web",
   "main": "index.html",

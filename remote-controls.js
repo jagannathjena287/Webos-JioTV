@@ -363,13 +363,9 @@
     if (playerOpen) {
       if (keyCode === 415 || keyCode === 19) {
         e.preventDefault();
-        var playBtn = document.getElementById('play-toggle');
-        if (playBtn) {
-          playBtn.click();
-        } else {
-          var video = document.getElementById('player');
-          if (video) video.paused ? video.play() : video.pause();
-        }
+        var video = document.getElementById('player');
+        if (keyCode === 19) video.pause();
+        else if (video.paused) document.getElementById('play-toggle').click();
         return;
       }
       if (keyCode === 413) {
@@ -380,12 +376,12 @@
       }
       if (keyCode === 427) {
         e.preventDefault();
-        stepChannel(-1);
+        stepChannel(1);
         return;
       }
       if (keyCode === 428) {
         e.preventDefault();
-        stepChannel(1);
+        stepChannel(-1);
         return;
       }
       return;
@@ -434,7 +430,7 @@
 
       if (!playerOpen && !dialogOpen) {
         if (lastLibraryFocus && isVisible(lastLibraryFocus)) {
-          if (!isVisible(document.activeElement)) {
+          if (document.activeElement === document.body || !isVisible(document.activeElement)) {
             focusElement(lastLibraryFocus);
           }
         } else {
