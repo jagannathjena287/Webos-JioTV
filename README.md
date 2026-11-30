@@ -11,7 +11,7 @@ A modern **MyJio** Live TV client for LG Smart TVs running webOS, built with a 1
 - **Full IR & Magic Remote Support (`remote-controls.js`)** — Container-aware D-pad navigation (`ArrowUp`/`Down`/`Left`/`Right`), automatic initial/restored focus, Play/Pause/Stop, Channel Up/Down, Yellow-button Guide, and direct `0–9` channel ID tuning
 - **3-Column Live TV (Genres + Languages)** — Filter by Genre (`Entertainment`, `Movies`, `Sports`, `News`, `Music`, `Infotainment`, etc.) and Language pills (`Hindi`, `Bengali`, `English`, and more), with a live EPG preview panel
 - **In-Player Channel Switcher & Live Guide** — Open **Channels** while watching to browse and switch channels over the playing video while previewing each channel's **Now Playing** and **Up Next** schedule via `epg/get`
-- **Programme Guide Tab** — Browse full-day schedules across all channels and tune straight into any broadcast
+- **Programme Guide Tab** — Browse upcoming schedules across all channels and tune straight into any broadcast
 - **Low-RAM webOS Optimizations** — Zero `backdrop-filter` GPU blur overhead, lazy-decoded channel logos, and chunked 80-channel rendering for smooth scrolling on LG TVs
 - **Search & OTP Sign-In** — On-screen TV keyboard for search and on-TV Jio mobile OTP authentication
 
@@ -50,7 +50,7 @@ ares-server -p 8080 .
 # Open http://localhost:8080 in your browser
 ```
 
-In browser mode, demo channels load automatically with `sample.mp4` for testing playback, OSD controls, and the OTP sign-in flow (use OTP `123456`).
+In browser mode, demo channels load automatically with a public sample video for testing playback, OSD controls, and the OTP sign-in flow (use OTP `123456`).
 
 ## 🏗️ Architecture
 
@@ -73,7 +73,7 @@ In browser mode, demo channels load automatically with `sample.mp4` for testing 
 
 **On TV:** `app.js` → Luna Service Bus (`luna://com.codex.jtvwebos.service/`) → `jio_service.js` → Jio API
 
-**In Browser:** `app.js` → Demo channels + local `sample.mp4`
+**In Browser:** `app.js` → Demo channels + local a public sample video
 
 ## 📝 Credits
 

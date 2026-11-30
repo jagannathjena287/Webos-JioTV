@@ -4,7 +4,7 @@
   var lastLibraryFocus = null;
 
   function isVisible(el) {
-    if (!el || el.disabled || el.hidden) return false;
+    if (!el || !el.isConnected || el.disabled || el.hidden) return false;
     if (el.offsetParent === null && el.tagName !== 'BODY') return false;
     if (el.closest('[hidden]')) return false;
     var panel = el.closest('.view-panel');
@@ -295,22 +295,11 @@
   }
 
   function stepChannel(delta) {
-    var cards = Array.prototype.slice.call(
-      document.querySelectorAll('.channel-card, .live-card')
-    ).filter(isVisible);
-    if (!cards.length) return;
-
-    var currentIdx = cards.findIndex(function (c) {
-      return c === lastLibraryFocus || c.classList.contains('selected');
-    });
-    if (currentIdx === -1) currentIdx = 0;
-
-    var nextIdx = (currentIdx + delta + cards.length) % cards.length;
-    lastLibraryFocus = cards[nextIdx];
-    cards[nextIdx].click();
+    document.dispatchEvent(new CustomEvent('tv:stepchannel', { detail: delta }));
   }
 
   document.addEventListener('keydown', function (e) {
+    if (e.defaultPrevented) return;
     var keyCode = e.keyCode || e.which;
     var active = document.activeElement;
     var scope = getActiveScope();
@@ -324,7 +313,7 @@
         if (active.value && active.value.length > 0) return;
       }
 
-      if (playerOpen && ensurePlayerControlsVisible()) {
+      if (playerOpen && scope.id !== 'player-channel-drawer' && ensurePlayerControlsVisible()) {
         e.preventDefault();
         focusElement(document.getElementById('back-library') || document.getElementById('play-toggle'));
         return;
@@ -357,7 +346,7 @@
       var tuneDisplay = document.getElementById('tune-display');
       if (tuneDisplay && isVisible(tuneDisplay)) return;
 
-      if (playerOpen && ensurePlayerControlsVisible()) {
+      if (playerOpen && scope.id !== 'player-channel-drawer' && ensurePlayerControlsVisible()) {
         e.preventDefault();
         focusElement(document.getElementById('play-toggle') || document.getElementById('back-library'));
         return;
@@ -445,7 +434,7 @@
 
       if (!playerOpen && !dialogOpen) {
         if (lastLibraryFocus && isVisible(lastLibraryFocus)) {
-          if (document.activeElement === document.body || !document.body.contains(document.activeElement)) {
+          if (!isVisible(document.activeElement)) {
             focusElement(lastLibraryFocus);
           }
         } else {

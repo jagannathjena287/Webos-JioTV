@@ -24,6 +24,7 @@ var LANGUAGES = {
 };
 
 var authData = null;
+var authSession = 0;
 var refreshPromise = null;
 var proxyServer = null;
 var proxyPort = 0;
@@ -362,6 +363,7 @@ function tokenExpiry(token) {
 }
 
 function performRefreshAuth() {
+  var session = authSession;
   if (!authData || !authData.refreshToken) {
     var missingRefresh = new Error("Your Jio sign-in needs to be renewed.");
     missingRefresh.status = 401;
@@ -387,6 +389,7 @@ function performRefreshAuth() {
         refreshError.status = response.status;
         throw refreshError;
       }
+      if (session !== authSession) throw new Error('Jio session ended.');
       var json = response.json;
       if (!json.authToken && !json.ssoToken) throw new Error("Jio did not return renewed sign-in tokens.");
       authData = Object.assign({}, authData, {
@@ -400,6 +403,7 @@ function performRefreshAuth() {
 }
 
 function recoverSession() {
+  var session = authSession;
   if (!authData || !authData.ssoToken || !authData.mobile) return Promise.reject(new Error("Your Jio sign-in expired. Sign in again in Settings."));
   var ssoToken = authData.ssoToken;
   var refreshUrl = "https://tv.media.jio.com/apis/v2.0/loginotp/refresh?langId=6";
@@ -412,6 +416,7 @@ function recoverSession() {
     uniqueid: authData.uniqueId,
     deviceid: authData.deviceId
   }).then(function(response) {
+    if (session !== authSession) throw new Error('Jio session ended.');
     if (response.status >= 200 && response.status < 300 && response.json.ssoToken) ssoToken = response.json.ssoToken;
     var body = { number: Buffer.from("+91" + normalizeMobile(authData.mobile), "utf8").toString("base64") };
     var headers = {
@@ -427,6 +432,7 @@ function recoverSession() {
       "Content-Type": "application/json"
     };
     return requestJson("https://" + JIO_HOST + "/userservice/apis/v1/loginotp/exchangetoken", "POST", headers, JSON.stringify(body)).then(function(exchange) {
+      if (session !== authSession) throw new Error('Jio session ended.');
       if (exchange.status < 200 || exchange.status >= 300 || !exchange.json.authToken) throw new Error("Jio could not restore the saved sign-in. Sign in again in Settings.");
       authData = Object.assign({}, authData, {
         ssoToken: ssoToken,
@@ -443,10 +449,11 @@ function recoverSession() {
 
 function refreshAuth() {
   if (refreshPromise) return refreshPromise;
+  var session = authSession;
   refreshPromise = performRefreshAuth().catch(function(error) {
-    if (error && error.status >= 400 && error.status < 500) return recoverSession();
+    if (session === authSession && error && error.status >= 400 && error.status < 500) return recoverSession();
     throw error;
-  }).finally(function() { refreshPromise = null; });
+  }).finally(function() { if (session === authSession) refreshPromise = null; });
   return refreshPromise;
 }
 
@@ -1033,9 +1040,20 @@ function register(method, handler) {
   });
 }
 
+register("auth/signOut", function() {
+  authSession++;
+  authData = null;
+  refreshPromise = null;
+  proxySubscriptions = {};
+  closeProxy();
+  return { signedOut: true };
+});
+
 register("auth/sendOtp", function(payload) { return sendOtp(payload.mobile); });
 register("auth/verifyOtp", function(payload) {
   return verifyOtp(payload.mobile, payload.otp).then(function(auth) {
+    authSession++;
+    refreshPromise = null;
     authData = auth;
     streamCache = {};
     streamRefreshes = {};

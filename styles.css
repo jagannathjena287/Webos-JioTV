@@ -71,7 +71,6 @@ body {
 .glow-orb {
   position: absolute;
   border-radius: 50%;
-  filter: blur(100px);
   opacity: 0.18;
   transition: all 0.8s ease;
 }
@@ -109,7 +108,7 @@ body {
   flex-direction: column;
   width: 100vw;
   height: 100vh;
-  min-height: 1080px;
+  min-height: 0;
   overflow: hidden;
 }
 
