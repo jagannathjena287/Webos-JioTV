@@ -30,12 +30,7 @@
   ];
 
   // Browser test streams with video & audio for testing the player in a desktop browser
-  const DEMO_STREAMS = [
-    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4',
-    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4',
-    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4'
-  ];
+  const DEMO_STREAM = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4';
 
   const state = {
     channels: readStored(CHANNELS_KEY, []),
@@ -49,6 +44,10 @@
     tuneBuffer: '',
     tuneTimer: null,
     active: null,
+    tuneRequest: 0,
+    guideRequest: 0,
+    switcherGuideRequest: 0,
+    proxySession: 0,
     auth: readStored(AUTH_KEY, null),
     proxyBaseUrl: '',
     proxyRequest: null,
@@ -228,9 +227,6 @@
     }
 
     render();
-    if (tabName === 'guide' && state.previewChannel) {
-      populateGuideTimeline(state.previewChannel);
-    }
   }
 
   document.querySelectorAll('.nav-item').forEach((btn) => {
@@ -258,11 +254,19 @@
       logoInit.textContent = channel.title.slice(0, 2).toUpperCase();
     }
 
-    const now = new Date();
-    const end = new Date(now.getTime() + 45 * 60000);
-    $('hero-until-time').textContent = `until ${formatTime(end)}`;
-    $('hero-start-time').textContent = formatTime(new Date(now.getTime() - 15 * 60000));
-    $('hero-end-time').textContent = formatTime(end);
+    $('hero-until-time').textContent = '';
+    $('hero-start-time').textContent = '';
+    $('hero-end-time').textContent = '';
+    loadChannelEpg(channel).then((programmes) => {
+      if ($('hero-channel-id').textContent !== channel.id) return;
+      const time = Date.now();
+      const current = programmes.find((item) => item.startMs <= time && time < item.endMs);
+      if (!current) return;
+      $('hero-show-title').textContent = current.title;
+      $('hero-until-time').textContent = `until ${formatTime(new Date(current.endMs))}`;
+      $('hero-start-time').textContent = formatTime(new Date(current.startMs));
+      $('hero-end-time').textContent = formatTime(new Date(current.endMs));
+    });
 
     const favorites = new Set(readStored(FAVORITES_KEY, []));
     $('hero-fav-star').textContent = favorites.has(channel.id) ? '★' : '☆';
@@ -297,10 +301,10 @@
       logoInit.textContent = channel.title.slice(0, 2).toUpperCase();
     }
 
-    const now = new Date();
-    $('preview-start-time').textContent = formatTime(new Date(now.getTime() - 20 * 60000));
-    $('preview-end-time').textContent = formatTime(new Date(now.getTime() + 40 * 60000));
-    if ($('preview-progress-fill')) $('preview-progress-fill').style.width = '35%';
+    $('preview-start-time').textContent = '';
+    $('preview-end-time').textContent = '';
+    $('preview-desc').textContent = 'Schedule unavailable';
+    $('preview-progress-fill').style.width = '0%';
 
     $('preview-watch-btn').onclick = () => play(channel);
     $('preview-schedule-btn').onclick = () => switchTab('guide');
@@ -308,12 +312,12 @@
     loadChannelEpg(channel).then((programmes) => {
       if (!state.previewChannel || state.previewChannel.id !== channel.id || !programmes.length) return;
       const nowMs = Date.now();
-      const current = programmes.find((p) => p.startMs <= nowMs && p.endMs > nowMs) || programmes[0];
+      const current = programmes.find((p) => p.startMs <= nowMs && p.endMs > nowMs);
       if (!current) return;
       $('preview-show-title').textContent = current.title;
       $('preview-start-time').textContent = formatTime(new Date(current.startMs));
       $('preview-end-time').textContent = formatTime(new Date(current.endMs));
-      if ($('preview-desc') && current.description) $('preview-desc').textContent = current.description;
+      $('preview-desc').textContent = current.description;
       const pct = Math.max(5, Math.min(100, Math.round(((nowMs - current.startMs) / Math.max(1, current.endMs - current.startMs)) * 100)));
       if ($('preview-progress-fill')) $('preview-progress-fill').style.width = `${pct}%`;
     });
@@ -323,6 +327,7 @@
   function createLiveCard(channel) {
     const card = document.createElement('button');
     card.type = 'button';
+    card.dataset.focusKey = `channel-${channel.id}`;
     card.className = 'live-card';
     card.dataset.channelId = channel.id;
 
@@ -381,6 +386,7 @@
   function createChannelCard(channel) {
     const card = document.createElement('button');
     card.type = 'button';
+    card.dataset.focusKey = `channel-${channel.id}`;
     card.className = 'channel-card';
     card.dataset.channelId = channel.id;
 
@@ -429,7 +435,8 @@
 
   // ==================== RENDER PIPELINE ====================
   function filteredChannels() {
-    const q = (elements.search ? elements.search.value : '').trim().toLowerCase();
+    const searching = state.activeTab === 'search';
+    const q = (searching && elements.search ? elements.search.value : '').trim().toLowerCase();
     const favorites = new Set(readStored(FAVORITES_KEY, []));
 
     return state.channels.filter((ch) => {
@@ -440,7 +447,7 @@
       const matchesLanguage = state.language === 'all' || languageKey(ch.language) === state.language;
       const matchesQuery = !q || `${ch.title} ${ch.group} ${ch.language} ${ch.id}`.toLowerCase().includes(q);
 
-      return matchesGroup && matchesLanguage && matchesQuery;
+      return searching ? matchesQuery : matchesGroup && matchesLanguage;
     });
   }
 
@@ -454,10 +461,17 @@
       updatePreview(first);
     }
 
-    renderHomeStrips();
-    renderLiveTvColumns(channels);
-    renderSearchResults(channels);
-    renderGuideList();
+    const active = document.activeElement;
+    const key = active && active.dataset.focusKey;
+    if (state.activeTab === 'home') renderHomeStrips();
+    else if (state.activeTab === 'search') renderSearchResults(channels);
+    else if (state.activeTab === 'guide') renderGuideList();
+    else renderLiveTvColumns(channels);
+    if (key && !active.isConnected) {
+      const replacement = Array.from(document.querySelectorAll('.view-panel.active [data-focus-key]'))
+        .find((button) => button.dataset.focusKey === key);
+      (replacement || document.querySelector('.nav-item.active')).focus();
+    }
   }
 
   function renderHomeStrips() {
@@ -517,7 +531,8 @@
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = `cat-btn${state.group === key ? ' active' : ''}`;
-        btn.innerHTML = `<span>${label}</span><span class="cat-count">${count}</span>`;
+        btn.dataset.focusKey = `genre-${key}`;
+        appendLabelAndCount(btn, label, count);
         btn.onclick = () => {
           state.group = key;
           render();
@@ -544,6 +559,7 @@
         btn.type = 'button';
         btn.className = `lang-pill${state.language === key ? ' active' : ''}`;
         btn.textContent = val.label;
+        btn.dataset.focusKey = `language-${key}`;
         btn.onclick = () => {
           state.language = key;
           localStorage.setItem(LANGUAGE_KEY, JSON.stringify(key));
@@ -580,8 +596,9 @@
           moreBtn.className = 'pill-btn secondary-btn load-more-btn';
           moreBtn.textContent = `Show More (${channels.length - rendered} remaining)`;
           moreBtn.onclick = () => {
-            appendBatch();
-            const firstNew = elements.list.children[rendered - slice.length];
+            const batchStart = rendered;
+          appendBatch();
+            const firstNew = elements.list.children[batchStart];
             if (firstNew) firstNew.focus();
           };
           elements.list.append(moreBtn);
@@ -608,7 +625,27 @@
     if (elements.searchResultsHeading) {
       elements.searchResultsHeading.textContent = q ? `Results for "${q}" (${channels.length})` : 'Popular Channels';
     }
-    channels.slice(0, 12).forEach((c) => elements.searchResultsList.append(createChannelCard(c)));
+    let offset = 0;
+    function appendResults() {
+      const start = offset;
+      const batch = channels.slice(start, start + 36);
+      batch.forEach((channel) => elements.searchResultsList.append(createChannelCard(channel)));
+      offset += batch.length;
+      if (offset >= channels.length) return;
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'pill-btn secondary-btn';
+      more.textContent = `Show more (${channels.length - offset})`;
+      more.onclick = () => {
+        more.remove();
+        const firstNew = offset;
+        appendResults();
+        elements.searchResultsList.children[firstNew].focus();
+      };
+      elements.searchResultsList.append(more);
+    }
+    appendResults();
+    if (!channels.length) elements.searchResultsList.textContent = 'No matching channels.';
   }
 
   function parseEpochMs(val) {
@@ -639,7 +676,7 @@
       }
     }
 
-    if (!programmes.length) {
+    if (!isWebOSTV() && !programmes.length) {
       const base = new Date();
       base.setMinutes(0, 0, 0);
       const labels = ['Live Broadcast', 'Featured Programme', 'Prime Showcase', 'Special Presentation', 'Late Edition'];
@@ -651,25 +688,34 @@
       }));
     }
 
-    state.epgCache[channel.id] = { fetchedAt: Date.now(), programmes };
+    programmes.sort((a, b) => a.startMs - b.startMs);
+    if (programmes.length) state.epgCache[channel.id] = { fetchedAt: Date.now(), programmes };
     return programmes;
+  }
+
+  function appendLabelAndCount(button, label, count) {
+    const name = document.createElement('span');
+    const badge = document.createElement('span');
+    name.textContent = label;
+    badge.className = 'cat-count';
+    badge.textContent = count;
+    button.append(name, badge);
   }
 
   function renderGuideList() {
     const picker = $('guide-channel-picker');
     if (!picker) return;
-    const targetCount = String(state.channels.length);
-    if (picker.dataset.count === targetCount && picker.children.length > 0) return;
-
+    if (state.guideChannels === state.channels) return;
+    state.guideChannels = state.channels;
     clearElement(picker);
-    picker.dataset.count = targetCount;
 
-    const preferred = state.active || state.previewChannel || state.channels[0];
-    state.channels.slice(0, 120).forEach((c) => {
+    const preferred = state.channels.find((channel) => channel.id === state.guideChannelId) || state.active || state.previewChannel || state.channels[0];
+    state.channels.forEach((c) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `cat-btn${preferred && preferred.id === c.id ? ' active' : ''}`;
-      btn.innerHTML = `<span>${c.title}</span><span class="cat-count">ID ${c.id}</span>`;
+      btn.dataset.focusKey = `guide-${c.id}`;
+      appendLabelAndCount(btn, c.title, `ID ${c.id}`);
       btn.onclick = () => {
         picker.querySelectorAll('.cat-btn').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
@@ -682,33 +728,39 @@
 
   async function populateGuideTimeline(channel) {
     if (!channel) return;
+    state.guideChannelId = channel.id;
+    const request = ++state.guideRequest;
     $('guide-active-ch-name').textContent = `${channel.title} · ID ${channel.id}`;
     $('guide-active-show-name').textContent = 'Loading schedule…';
     const timeline = $('guide-schedule-timeline');
     clearElement(timeline);
 
     const programmes = await loadChannelEpg(channel);
-    if (!timeline) return;
+    if (!timeline || request !== state.guideRequest) return;
     clearElement(timeline);
 
     const nowMs = Date.now();
     const relevant = programmes.filter((p) => p.endMs >= nowMs - 3600000);
     const list = (relevant.length ? relevant : programmes).slice(0, 12);
-    const current = list.find((p) => p.startMs <= nowMs && p.endMs > nowMs) || list[0];
-    $('guide-active-show-name').textContent = current ? current.title : `${channel.title} Live`;
+    const current = list.find((p) => p.startMs <= nowMs && p.endMs > nowMs);
+    $('guide-active-show-name').textContent = current ? current.title : list.length ? 'Upcoming programmes' : 'Schedule unavailable';
 
     list.forEach((prog) => {
       const isNow = prog.startMs <= nowMs && prog.endMs > nowMs;
       const slot = document.createElement('button');
       slot.type = 'button';
       slot.className = `timeline-slot${isNow ? ' current' : ''}`;
-      slot.innerHTML = `
-        <div class="slot-time">${isNow ? 'LIVE NOW · ' : ''}${formatTime(new Date(prog.startMs))} - ${formatTime(new Date(prog.endMs))}</div>
-        <div class="slot-info">
-          <strong>${prog.title}</strong>
-          <p>${prog.description}</p>
-        </div>
-      `;
+      const time = document.createElement('div');
+      time.className = 'slot-time';
+      time.textContent = `${isNow ? 'LIVE NOW · ' : ''}${formatTime(new Date(prog.startMs))} – ${formatTime(new Date(prog.endMs))}`;
+      const info = document.createElement('div');
+      info.className = 'slot-info';
+      const title = document.createElement('strong');
+      title.textContent = prog.title;
+      const description = document.createElement('p');
+      description.textContent = prog.description;
+      info.append(title, description);
+      slot.append(time, info);
       slot.onclick = () => play(channel);
       timeline.append(slot);
     });
@@ -749,10 +801,10 @@
       setConnection(state.auth ? 'Jio ready' : 'Sign in to watch', !!state.auth);
     } catch (err) {
       // In desktop browser preview, use demo channels
-      if (!state.channels || state.channels.length === 0) {
+      if (!isWebOSTV()) {
         state.channels = normalizeChannels(DEMO_CHANNELS);
       }
-      setConnection(state.auth ? 'Jio ready' : 'Browser Mode', !!state.auth);
+      setConnection(isWebOSTV() ? 'Channel refresh failed' : 'Browser Mode', false);
     } finally {
       state.loading = false;
       render();
@@ -762,8 +814,11 @@
   // ==================== VIDEO PLAYBACK (WEB & WEBOS) ====================
   async function play(channel) {
     if (!channel) return;
-    recordRecent(channel);
+    const request = ++state.tuneRequest;
     state.active = channel;
+    elements.player.pause();
+    elements.player.removeAttribute('src');
+    elements.player.load();
 
     // Explicitly hide any overlays
     clearTuneBuffer();
@@ -775,48 +830,54 @@
 
     elements.playerView.classList.add('open');
     elements.nowTitle.textContent = channel.title;
-    elements.qualityStatus.textContent = channel.title.toLowerCase().includes('hd') ? '1080p HD' : '720p HD';
+    elements.qualityStatus.textContent = 'Tuning…';
     elements.controls.hidden = false;
     revealPlayerControls(true);
+    if (!elements.controls.contains(document.activeElement)) $('play-toggle').focus({ preventScroll: true });
 
-    // BROWSER TEST MODE:
-    // Play local sample.mp4 so user can test the video player, OSD, pause/resume, and audio in browser
-    if (!isWebOSTV()) {
-      elements.player.src = 'sample.mp4';
-      elements.player.currentTime = 0;
-      elements.player.muted = false;
-      const playPromise = elements.player.play();
-      if (playPromise !== undefined) {
-        playPromise.catch((err) => {
-          console.warn('Autoplay unmuted blocked by browser policy, trying muted:', err);
-          elements.player.muted = true;
-          elements.player.play().catch((e) => {
-            console.error('Playback error:', e);
-            elements.playerError.textContent = 'Click Play button to start video.';
-            elements.playerError.hidden = false;
-          });
-        });
-      }
-      showToast(`Playing ${channel.title}`);
-      return;
-    }
-
-    // ON-TV WEBOS MODE:
+    const isCurrent = () => request === state.tuneRequest;
     try {
-      const baseUrl = await startProxy();
-      const manifestUrl = `${baseUrl}/live/${encodeURIComponent(channel.id)}.m3u8`;
-      elements.player.src = manifestUrl;
-      elements.player.play().catch(() => {});
+      if (!isWebOSTV()) {
+        elements.player.src = DEMO_STREAM;
+        elements.player.muted = false;
+      } else {
+        const baseUrl = await startProxy();
+        if (!isCurrent()) return;
+        elements.player.src = `${baseUrl}/live/${encodeURIComponent(channel.id)}.m3u8`;
+      }
+      await elements.player.play();
     } catch (err) {
-      elements.playerError.textContent = err.message || 'Stream unavailable.';
-      elements.playerError.hidden = false;
+      if (isCurrent()) showPlaybackError(err.message);
     }
   }
 
+  function showPlaybackError(message) {
+    elements.qualityStatus.textContent = 'Playback unavailable';
+    elements.playerError.textContent = message || 'Could not play this channel.';
+    elements.playerError.hidden = false;
+    $('play-toggle').textContent = '↻';
+    $('play-toggle').setAttribute('aria-label', 'Retry playback');
+    revealPlayerControls(false);
+  }
+
+  function stepChannel(delta) {
+    if (!state.active || !state.channels.length) return;
+    const index = state.channels.findIndex((channel) => channel.id === state.active.id);
+    if (index < 0) return;
+    const next = (index + delta + state.channels.length) % state.channels.length;
+    play(state.channels[next]);
+  }
+
+  document.addEventListener('tv:stepchannel', (event) => stepChannel(event.detail));
+
   function stopPlayback() {
+    state.tuneRequest++;
     state.active = null;
+    clearTimeout(state.controlsHideTimer);
+    clearTuneBuffer();
     elements.player.pause();
     elements.player.removeAttribute('src');
+    elements.player.load();
     elements.playerView.classList.remove('open');
     elements.controls.hidden = true;
     if (elements.programGuide) elements.programGuide.classList.remove('visible');
@@ -828,38 +889,64 @@
     if (state.proxyBaseUrl) return Promise.resolve(state.proxyBaseUrl);
     if (state.proxyPromise) return state.proxyPromise;
 
-    state.proxyPromise = new Promise((resolve, reject) => {
+    const session = state.proxySession;
+    const pending = new Promise((resolve, reject) => {
       let settled = false;
       state.proxyRequest = webOS.service.request(SERVICE_URI, {
         method: 'proxy/start', parameters: { auth: state.auth }, subscribe: true,
         onSuccess(result) {
+          if (session !== state.proxySession) return;
+          if (result && result.auth) saveAuth(result.auth);
           if (result && result.baseUrl) {
             state.proxyBaseUrl = result.baseUrl;
             if (!settled) { settled = true; resolve(result.baseUrl); }
           }
           if (result && result.returnValue === false && !settled) { settled = true; reject(new Error(result.errorText || 'Could not start TV stream service.')); }
         },
-        onFailure(err) { if (!settled) { settled = true; reject(new Error(err && err.errorText || 'Stream service failed.')); } }
+        onFailure(err) {
+          if (session === state.proxySession) state.proxyBaseUrl = '';
+          if (!settled) { settled = true; reject(new Error(err && err.errorText || 'Stream service failed.')); }
+        }
       });
-    }).finally(() => { state.proxyPromise = null; });
-    return state.proxyPromise;
+    }).then((url) => {
+      if (session === state.proxySession) state.proxyPromise = null;
+      return url;
+    }, (error) => {
+      if (session === state.proxySession) state.proxyPromise = null;
+      throw error;
+    });
+    state.proxyPromise = pending;
+    return pending;
   }
 
   function revealPlayerControls(autoHide) {
     if (state.controlsHideTimer) clearTimeout(state.controlsHideTimer);
     elements.controls.hidden = false;
-    if (autoHide) {
+    if (autoHide && elements.playerError.hidden) {
       state.controlsHideTimer = setTimeout(() => { elements.controls.hidden = true; }, PLAYER_CONTROLS_HIDE_MS);
     }
   }
 
   elements.player.addEventListener('playing', () => {
+    if (!state.active) return;
+    if (state.recents[0] !== state.active.id) recordRecent(state.active);
+    elements.qualityStatus.textContent = elements.player.videoHeight ? `${elements.player.videoHeight}p` : 'Playing';
+    $('play-toggle').setAttribute('aria-label', 'Pause');
     $('play-toggle').textContent = '❚❚';
     elements.playerError.hidden = true;
   });
 
   elements.player.addEventListener('pause', () => {
+    if (!elements.playerError.hidden) return;
     $('play-toggle').textContent = '▶';
+    $('play-toggle').setAttribute('aria-label', 'Play');
+  });
+
+  elements.player.addEventListener('waiting', () => {
+    if (state.active && elements.player.currentSrc) elements.qualityStatus.textContent = 'Buffering…';
+  });
+  elements.player.addEventListener('error', () => {
+    if (state.active && elements.player.getAttribute('src')) showPlaybackError();
   });
 
   // ==================== AUTH & SETTINGS ====================
@@ -973,16 +1060,21 @@
     }
 
     if (key === 'Escape' || code === 461) {
+      if (state.tuneBuffer) { e.preventDefault(); clearTuneBuffer(); return; }
+      if (!elements.dialog.open && !state.active && state.activeTab === 'home') return;
       e.preventDefault();
       if (elements.dialog.open) { elements.dialog.close(); return; }
       const drawer = $('player-channel-drawer');
       if (drawer && drawer.classList.contains('visible')) {
         drawer.classList.remove('visible');
         revealPlayerControls(true);
+        $('osd-channels-btn').focus();
         return;
       }
       if (elements.programGuide && elements.programGuide.classList.contains('visible')) {
         elements.programGuide.classList.remove('visible');
+        revealPlayerControls(true);
+        $('osd-guide-btn').focus();
         return;
       }
       if (state.active) { stopPlayback(); return; }
@@ -996,7 +1088,7 @@
   });
 
   function appendTuneDigit(digit) {
-    if (state.tuneBuffer.length >= 6) return;
+    if (state.tuneBuffer.length >= 7) return;
     state.tuneBuffer += digit;
     clearTimeout(state.tuneTimer);
     state.tuneTimer = setTimeout(clearTuneBuffer, 4000);
@@ -1005,6 +1097,7 @@
   }
 
   function clearTuneBuffer() {
+    clearTimeout(state.tuneTimer);
     state.tuneBuffer = '';
     elements.tuneDisplay.classList.remove('visible');
   }
@@ -1027,8 +1120,18 @@
   });
   $('send-otp').addEventListener('click', sendOtp);
   $('verify-otp').addEventListener('click', verifyOtp);
-  $('sign-out').addEventListener('click', () => {
+  $('sign-out').addEventListener('click', async () => {
+    stopPlayback();
+    state.proxySession++;
+    state.proxyBaseUrl = '';
+    state.proxyPromise = null;
+    if (state.proxyRequest && typeof state.proxyRequest.cancel === 'function') state.proxyRequest.cancel();
+    state.proxyRequest = null;
     saveAuth(null);
+    if (isWebOSTV()) {
+      try { await serviceCall('auth/signOut'); }
+      catch (_) { showToast('Could not confirm TV service sign-out.'); return; }
+    }
     showToast('Signed out.');
     setConnection(isWebOSTV() ? 'Sign in to watch' : 'Browser Mode', false);
     updateAccountUI();
@@ -1037,7 +1140,11 @@
     if (!elements.programGuide) return;
     const willShow = !elements.programGuide.classList.contains('visible');
     elements.programGuide.classList.toggle('visible', willShow);
-    if (!willShow || !state.active) return;
+    if (!willShow) { revealPlayerControls(true); return; }
+    if (!state.active) return;
+    $('player-channel-drawer').classList.remove('visible');
+    revealPlayerControls(false);
+    $('osd-guide-btn').focus();
 
     const ch = state.active;
     elements.guideChannel.textContent = `${ch.title} · ID ${ch.id}`;
@@ -1051,7 +1158,7 @@
     if (!elements.programGuide.classList.contains('visible') || !state.active || state.active.id !== ch.id) return;
 
     const nowMs = Date.now();
-    const current = programmes.find((p) => p.startMs <= nowMs && p.endMs > nowMs) || programmes[0];
+    const current = programmes.find((p) => p.startMs <= nowMs && p.endMs > nowMs);
     if (current) {
       elements.guideCurrentTitle.textContent = current.title;
       elements.guideCurrentTime.textContent = `${formatTime(new Date(current.startMs))} – ${formatTime(new Date(current.endMs))}`;
@@ -1060,17 +1167,23 @@
       if (elements.guideProgress) elements.guideProgress.style.width = `${pct}%`;
     }
 
+    if (!current) elements.guideCurrentTitle.textContent = 'Schedule unavailable for this time';
     const upcoming = programmes.filter((p) => p.startMs > nowMs).slice(0, 6);
     upcoming.forEach((p) => {
       const item = document.createElement('div');
       item.className = 'guide-upcoming-card';
-      item.innerHTML = `<strong>${p.title}</strong><span>${formatTime(new Date(p.startMs))} – ${formatTime(new Date(p.endMs))}</span>`;
+      const title = document.createElement('strong');
+      const time = document.createElement('span');
+      title.textContent = p.title;
+      time.textContent = `${formatTime(new Date(p.startMs))} – ${formatTime(new Date(p.endMs))}`;
+      item.append(title, time);
       elements.guideProgramList.append(item);
     });
   }
 
   async function updateSwitcherGuide(channel) {
     if (!channel) return;
+    const request = ++state.switcherGuideRequest;
     const chName = $('switcher-ch-name');
     const chId = $('switcher-ch-id');
     const epgNow = $('switcher-epg-now');
@@ -1081,14 +1194,14 @@
     if (epgNext) epgNext.textContent = '';
 
     const programmes = await loadChannelEpg(channel);
-    if (!chName || chName.textContent !== channel.title) return;
+    if (request !== state.switcherGuideRequest || !$('player-channel-drawer').classList.contains('visible')) return;
     const nowMs = Date.now();
-    const current = programmes.find((p) => p.startMs <= nowMs && p.endMs > nowMs) || programmes[0];
+    const current = programmes.find((p) => p.startMs <= nowMs && p.endMs > nowMs);
     const next = programmes.find((p) => p.startMs > nowMs);
     if (epgNow) {
       epgNow.textContent = current
         ? `Now: ${current.title} (${formatTime(new Date(current.startMs))} – ${formatTime(new Date(current.endMs))})`
-        : `${channel.title} Live`;
+        : 'Schedule unavailable for this time';
     }
     if (epgNext) {
       epgNext.textContent = next
@@ -1107,16 +1220,31 @@
     drawer.classList.toggle('visible', willShow);
     if (!willShow) {
       revealPlayerControls(true);
+      $('osd-channels-btn').focus();
       return;
     }
 
     if (state.controlsHideTimer) clearTimeout(state.controlsHideTimer);
-    clearElement(list);
+    const index = state.active ? state.channels.findIndex((ch) => ch.id === state.active.id) : 0;
+    renderDrawerPage(Math.floor(Math.max(0, index) / 60), state.active && state.active.id);
+  }
 
+  function renderDrawerPage(page, preferredId) {
+    const list = $('switcher-channel-list');
+    clearElement(list);
+    const start = page * 60;
+    const windowChannels = state.channels.slice(start, start + 60);
     let activeCard = null;
-    const activeIdx = state.active ? state.channels.findIndex((c) => c.id === state.active.id) : 0;
-    const startIdx = Math.max(0, activeIdx - 30);
-    const windowChannels = state.channels.slice(startIdx, startIdx + 80);
+
+    function pageButton(label, destination) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'osd-btn';
+      button.textContent = label;
+      button.onclick = () => renderDrawerPage(destination);
+      list.append(button);
+    }
+    if (page > 0) pageButton('Previous channels', page - 1);
 
     windowChannels.forEach((ch) => {
       const btn = document.createElement('button');
@@ -1151,14 +1279,14 @@
       btn.addEventListener('focus', () => updateSwitcherGuide(ch));
       btn.addEventListener('click', () => play(ch));
       list.append(btn);
-      if (isPlaying) activeCard = btn;
+      if (ch.id === preferredId || (!preferredId && !activeCard)) activeCard = btn;
     });
 
+    if (start + windowChannels.length < state.channels.length) pageButton('More channels', page + 1);
     const target = activeCard || list.firstElementChild;
     if (target) {
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'auto' });
-      updateSwitcherGuide(state.active || state.channels[0]);
     }
   }
 
@@ -1172,7 +1300,8 @@
     osdGuide.addEventListener('click', togglePlayerGuide);
   }
   $('play-toggle').addEventListener('click', () => {
-    if (elements.player.paused) elements.player.play().catch(() => {});
+    if (!elements.playerError.hidden && state.active) play(state.active);
+    else if (elements.player.paused) elements.player.play().catch((err) => showPlaybackError(err.message));
     else elements.player.pause();
   });
 
