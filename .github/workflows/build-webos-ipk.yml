@@ -7,6 +7,10 @@ on:
     tags:
       - 'v*'
     paths:
+      - 'remote-controls.js'
+      - 'scripts/package.js'
+      - 'tests/**'
+      - 'package.json'
       - 'app.js'
       - 'index.html'
       - 'styles.css'
@@ -19,6 +23,10 @@ on:
     branches:
       - main
     paths:
+      - 'remote-controls.js'
+      - 'scripts/package.js'
+      - 'tests/**'
+      - 'package.json'
       - 'app.js'
       - 'index.html'
       - 'styles.css'
@@ -34,7 +42,7 @@ permissions:
 
 jobs:
   build-ipk:
-    name: Package Vistaar webOS app
+    name: Test and package webOS app
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -50,6 +58,8 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check app.js
+          node --check remote-controls.js
+          node --test tests/*.test.js
           node --check service/com.codex.jtvwebos.service/jio_service.js
 
       - name: Install webOS CLI
@@ -58,7 +68,7 @@ jobs:
       - name: Package app and service into IPK
         run: |
           mkdir -p dist
-          ares-package -e "sample.mp4" -o dist . service/com.codex.jtvwebos.service
+          npm run build
 
       - name: Verify generated IPK
         shell: bash
@@ -72,6 +82,20 @@ jobs:
           fi
           ares-package --info "${packages[0]}"
           echo "IPK_PATH=${packages[0]}" >> "$GITHUB_ENV"
+
+      - name: Test packaged files and browser controls
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tv-test-env"
+          source "$RUNNER_TEMP/tv-test-env/bin/activate"
+          pip install playwright Pillow
+          python -m playwright install --with-deps chromium
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+          python tests/verify_ipk.py "$IPK_PATH"
+          mkdir -p "$RUNNER_TEMP/tv-payload"
+          ar p "$IPK_PATH" data.tar.gz | tar xz -C "$RUNNER_TEMP/tv-payload"
+          JTV_APP_ROOT="$RUNNER_TEMP/tv-payload/usr/palm/applications/com.codex.jtvwebos" python tests/test_tv.py
 
       - name: Upload IPK Artifact
         uses: actions/upload-artifact@v4

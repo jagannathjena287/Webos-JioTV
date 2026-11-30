@@ -3,7 +3,7 @@
 A modern **MyJio** Live TV client for LG Smart TVs running webOS, built with a 10-foot TV-scaled dark UI, full IR/D-pad remote support, live EPG programme guides, and low-RAM performance optimizations for 1920×1080 TV displays.
 
 ![webOS](https://img.shields.io/badge/webOS-TV-blue)
-![Version](https://img.shields.io/badge/version-0.3.19-green)
+![Version](https://img.shields.io/badge/version-0.3.20-green)
 
 ## ✨ Features
 
@@ -27,7 +27,7 @@ A modern **MyJio** Live TV client for LG Smart TVs running webOS, built with a 1
 
 ```bash
 cd Webos-JioTV
-ares-package -e "sample.mp4" -e ".git" -e "dist" . service/com.codex.jtvwebos.service --outdir dist
+npm run build
 ```
 
 ### Install on TV
@@ -37,7 +37,7 @@ ares-package -e "sample.mp4" -e ".git" -e "dist" . service/com.codex.jtvwebos.se
 ares-setup-device
 
 # Install
-ares-install --device tv ./dist/com.codex.jtvwebos_0.3.19_all.ipk
+ares-install --device tv ./dist/com.codex.jtvwebos_0.3.20_all.ipk
 
 # Launch
 ares-launch --device tv com.codex.jtvwebos
@@ -59,7 +59,7 @@ In browser mode, demo channels load automatically with a public sample video for
 ├── styles.css                 # 10-foot TV dark theme & low-RAM performance styles
 ├── app.js                     # App logic, genre/language filters, EPG, Shaka/HTML5 playback
 ├── remote-controls.js         # 2D D-pad spatial/container navigation & webOS media keys
-├── appinfo.json               # webOS app metadata (v0.3.19)
+├── appinfo.json               # webOS app metadata (v0.3.20)
 ├── icon.png / largeIcon.png   # App launcher icons (80×80 & 130×130)
 ├── shaka-player.compiled.js   # Adaptive streaming player
 ├── webOSTVjs-1.2.13/          # LG webOS TV JavaScript library

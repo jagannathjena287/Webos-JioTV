@@ -2264,3 +2264,22 @@ button {
 .preview-desc {
   font-size: 17px !important;
 }
+
+#language-rows {
+  display: contents;
+}
+
+@media (max-width: 1400px) {
+  .livetv-columns {
+    grid-template-columns: minmax(180px, 19%) minmax(0, 1fr) minmax(290px, 28%) !important;
+    gap: 18px !important;
+  }
+
+  .channel-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .preview-art-box {
+    height: 140px;
+  }
+}
